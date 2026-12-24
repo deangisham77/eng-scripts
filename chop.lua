@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.7.1"
+local VERSI      = "3.7.2"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -505,6 +505,25 @@ kirimKartu0 = function(cepat)
     TEMUAN = {}
     if not sayaPengirim() then sedangKirim = false; return end
     local join = ("https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s"):format(game.PlaceId, game.JobId)
+    -- v3.7.2: bot di private server → tombol JOIN memakai link private server dari config (ID server biasa tidak bisa dipakai masuk)
+    --   LINK_PS = "https://www.roblox.com/share?code=...&type=Server"          semua bot di private server yang sama
+    --   LINK_PS = { akunbot1 = "https://...", akunbot2 = "https://..." }        tiap akun beda private server (SEMUA = "..." untuk sisanya)
+    local function linkPS(akun)
+        local l = CFG.LINK_PS
+        if type(l) == "table" then
+            local pas, umum
+            for nama, url in pairs(l) do
+                local n = tostring(nama):lower()
+                if n == akun:lower() then pas = url elseif n == "semua" then umum = url end
+            end
+            l = pas or umum
+        end
+        l = type(l) == "string" and l:match("^%s*(.-)%s*$") or ""
+        return l:match("^https://www%.roblox%.com/[%w%-%._~/%?=&%%]+$")
+    end
+    local diPS = game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0
+    if diPS then join = linkPS(lp.Name) or join end
+    local catatanPS = (diPS and not linkPS(lp.Name)) and "\n-# 🔒 Bot di private server, tapi LINK_PS belum diisi / salah: tombol JOIN tidak bisa dipakai" or ""
     local sisa = sisaReset()
     local hilang = sisa and ("<t:%d:R>"):format(os.time() + sisa) or "beberapa menit"
     table.sort(daftar, function(a, b) return (a.kali * 1000 + a.giant) > (b.kali * 1000 + b.giant) end)
@@ -542,7 +561,7 @@ kirimKartu0 = function(cepat)
         for _, p in ipairs(x.kena) do if VIP_MUTASI[p] then vip = true end end
         if vip and PING_VIP ~= "" then tag = (tag ~= "" and (tag .. " ") or "") .. PING_VIP; break end
     end
-    embed.description = ("# 🤖 %s\n## %s\n### [▶ JOIN SERVER](%s)"):format(LABEL, sub, join) .. (tag ~= "" and ("\n🔔 " .. tag) or "")
+    embed.description = ("# 🤖 %s\n## %s\n### [▶ JOIN SERVER](%s)"):format(LABEL, sub, join) .. (tag ~= "" and ("\n🔔 " .. tag) or "") .. catatanPS
     local ringkas = (#daftar == 1) and ("%s %s %s · Zona %d · %s"):format(EMOJI[t.utama], t.nama, t.buah, t.zona, LABEL)
         or ("%s %d buah langka · %s"):format(EMOJI[t.utama], #daftar, LABEL)
     if kirim({ content = ringkas .. (tag ~= "" and (" " .. tag) or ""), embeds = { embed }, allowed_mentions = { parse = { "users", "roles" } } }) then STATE.kirimTotal += 1 end
