@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.6.8"
+local VERSI      = "3.6.9"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -33,7 +33,7 @@ local URL_NOTIF  = "https://engstore.id/s/chop-hook" .. (KUNCI and ("/" .. KUNCI
 -- tag: "<@USER_ID>" untuk orang, "<@&ROLE_ID>" untuk role; kosongkan "" kalau tidak mau tag
 local PING       = CFG.PING or (KUNCI and "" or "<@1299706451069239360>")          -- di-tag untuk semua temuan
 local PING_VIP   = CFG.PING_VIP or (KUNCI and "" or "<@705421689386827847>")      -- hanya Divine / Astral / Glitched / Giant ≥1000%
-local VIP_MUTASI = { Divine = true, Nebula = true, Astral = true, Glitched = true }
+local VIP_MUTASI = { Divine = true, Nebula = true, Astral = true, Glitched = true, Jolly = true, Aurora = true }
 local VIP_GIANT  = 1000
 local AKUN_BOT   = CFG.AKUN_BOT or {}
 local LAPOR_JAM  = tonumber(CFG.LAPOR_JAM) or 6
@@ -76,17 +76,24 @@ local function teksZona()
     return HANYA_UJUNG and ("hanya zona ujung %d–%d"):format(a, nz) or ("%d zona · ujung %d–%d"):format(nz, a, nz)
 end
 local WARNA = { Divine = 0xFFD75A, Astral = 0x7B61FF, Void = 0x94A3B8, ["Dark Matter"] = 0xAA5AFF, Frozen = 0xA5D2FF,
-    Volcanic = 0xFF5A28, Rainbow = 0xFF40C8, Glitched = 0x00FFB4, Diamond = 0x78E1FF, Toxic = 0x6EE63C, Gold = 0xFFCD2D, Giant = 0xFF9628, Nebula = 0xFF78E6, ["Candy Cane"] = 0xF04650 }
+    Volcanic = 0xFF5A28, Rainbow = 0xFF40C8, Glitched = 0x00FFB4, Diamond = 0x78E1FF, Toxic = 0x6EE63C, Gold = 0xFFCD2D, Giant = 0xFF9628, Nebula = 0xFF78E6, ["Candy Cane"] = 0xF04650,
+    Aurora = 0x6EDCCD, Jolly = 0xE8F4FF, Gingerbread = 0xBD5E27, Sugarplum = 0xD688FF, Chocolate = 0xA0643C, Bloom = 0xFFA0C8, Electric = 0xFFE63C }
 local EMOJI = setmetatable({ Divine = "👑", Astral = "🌌", Void = "🕳️", ["Dark Matter"] = "🌑", Frozen = "❄️", Volcanic = "🌋",
-    Rainbow = "🌈", Glitched = "👾", Diamond = "💎", Toxic = "☣️", Gold = "🥇", Giant = "🍈", Nebula = "🌠", ["Candy Cane"] = "🍬" }, { __index = function() return "🌳" end })
+    Rainbow = "🌈", Glitched = "👾", Diamond = "💎", Toxic = "☣️", Gold = "🥇", Giant = "🍈", Nebula = "🌠", ["Candy Cane"] = "🍬",
+    Aurora = "🎆", Jolly = "🎅", Gingerbread = "🍪", Sugarplum = "🍭", Chocolate = "🍫", Bloom = "🌸", Electric = "⚡" }, { __index = function() return "🌳" end })
 
 ----------------------------------------------------------------- setting (tersimpan di executor)
 local MUTASI, GIANT_ON, GIANT_MIN = { Divine = true, Nebula = true, Astral = true, Glitched = true }, true, tonumber(CFG.GIANT_MIN) or 800
 local FILE_SET = "ENG_chop_setting.json"
+local KENAL = {}   -- mutasi istimewa yang sudah pernah ditawarkan (yang dimatikan pembeli tidak menyala lagi)
+-- istimewa = harga >= x1300, atau mutasi khusus event (Limited, peluang pohon 0): Aurora, Jolly, Gingerbread, Sugarplum
+local function istimewa(m) return (tonumber(m.PriceMultiplier) or 0) >= 1300 or (m.Limited == true and (m.Chance or 0) == 0 and not m.TreeChance) end
 pcall(function()
     if isfile and isfile(FILE_SET) then
         local d = Http:JSONDecode(readfile(FILE_SET))
         if type(d.mutasi) == "table" then MUTASI = {} for _, m in ipairs(d.mutasi) do MUTASI[m] = true end end
+        if type(d.kenal) == "table" then for _, m in ipairs(d.kenal) do KENAL[m] = true end
+        else for _, m in ipairs({ "Divine", "Astral", "Glitched" }) do KENAL[m] = true end end
         if tonumber(d.giant) then GIANT_MIN = tonumber(d.giant) end
         if d.giantOn ~= nil then GIANT_ON = d.giantOn and true or false end
         if tonumber(d.zonaUjung) and CFG.ZONA_UJUNG == nil then ZONA_UJUNG = tonumber(d.zonaUjung) end
@@ -94,17 +101,28 @@ pcall(function()
         if d.hanyaUjung ~= nil then HANYA_UJUNG = d.hanyaUjung and true or false end
     end
 end)
-if MUTASI.Nebula == nil and (MUTASI.Astral or MUTASI.Divine) then MUTASI.Nebula = true end   -- mutasi baru update 19 Des
+-- v3.6.9: mutasi istimewa BARU dari update game otomatis jadi target, sekali saja; kalau dimatikan tetap mati
+pcall(function()
+    local mau = MUTASI.Astral or MUTASI.Divine or MUTASI.Glitched
+    for _, m in ipairs(Config.Mutations or {}) do
+        if istimewa(m) and m.Name ~= "Normal" and not KENAL[m.Name] then
+            KENAL[m.Name] = true
+            if mau then MUTASI[m.Name] = true end
+        end
+    end
+end)
 local function simpanSetting()
     pcall(function()
         if not writefile then return end
-        local l, u = {}, {}
+        local l, u, kn = {}, {}, {}
+        for m in pairs(KENAL) do table.insert(kn, m) end
         for m, v in pairs(MUTASI) do if v then table.insert(l, m) end end
         for m, v in pairs(MUTASI_UJUNG) do if v then table.insert(u, m) end end
         writefile(FILE_SET, Http:JSONEncode({ mutasi = l, giant = GIANT_MIN, giantOn = GIANT_ON, zonaUjung = ZONA_UJUNG,
-            mutasiUjung = u, hanyaUjung = HANYA_UJUNG }))
+            mutasiUjung = u, hanyaUjung = HANYA_UJUNG, kenal = kn }))
     end)
 end
+simpanSetting()
 
 local function jamWIB(fmt) return os.date("!" .. (fmt or "%H:%M:%S"), os.time() + 7 * 3600) end
 local function rgb(hex) return Color3.fromRGB(bit32.band(bit32.rshift(hex, 16), 255), bit32.band(bit32.rshift(hex, 8), 255), bit32.band(hex, 255)) end
@@ -668,7 +686,7 @@ local gambarRingkas = function() end
 pcall(function()
     local daftar = {}
     for _, m in ipairs(Config.Mutations or {}) do
-        if m.Name ~= "Normal" and ((m.Chance or 0) > 0 or m.Announce) then table.insert(daftar, m) end
+        if m.Name ~= "Normal" and ((m.Chance or 0) > 0 or m.Announce or m.Limited or istimewa(m)) then table.insert(daftar, m) end
     end
     table.sort(daftar, function(a, b) return (a.Chance or 0) < (b.Chance or 0) end)
     local function buatGrid(grid, tabel, aksenUjung)
@@ -809,8 +827,10 @@ local function perluMuatPaksa()
     if GIANT_ON and GIANT_MIN < 800 then return true end
     for m, on in pairs(MUTASI) do
         if on then
-            local info = Config and Config.mutation and Config.mutation(m)
-            if not (info and info.Announce) then return true end
+            if not (Config and Config.mutation) then return true end
+            local info = Config.mutation(m)
+            -- mutasi khusus event (peluang pohon 0, mis. Aurora/Jolly) tidak perlu memaksa muat zona jauh
+            if info and not info.Announce and ((info.Chance or 0) > 0 or info.TreeChance) then return true end
         end
     end
     return false

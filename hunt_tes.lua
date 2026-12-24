@@ -3,7 +3,7 @@
      temuan ditampilkan di layar & ditandai di pohonnya, kamu sendiri yang jalan ke sana dan menebang.
      loadstring(game:HttpGet("https://raw.githubusercontent.com/deangisham77/eng-scripts/main/hunt.lua"))()
 ]]
-local VERSI = "2.1.16-tes"
+local VERSI = "2.1.17-tes"
 local URL   = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/hunt_tes.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -71,7 +71,6 @@ pcall(function()
         for k, v in pairs(d) do SET[k] = v end
     end
 end)
-if type(SET.target) == "table" and SET.target.Nebula == nil and (SET.target.Astral or SET.target.Divine) then SET.target.Nebula = true end   -- mutasi baru update 19 Des
 local function simpan() pcall(function() if writefile then writefile(FILE_SET, Http:JSONEncode(SET)) end end) end
 if PRESET then
     local adaFile = false
@@ -81,17 +80,40 @@ if PRESET then
     simpan()
 end
 
-local MUTASI = { "Glitched", "Divine", "Nebula", "Astral", "Void", "Dark Matter", "Frozen", "Volcanic", "Rainbow", "Diamond", "Candy Cane", "Toxic", "Gold", "Chocolate", "Electric", "Bloom" }
+local MUTASI = { "Aurora", "Glitched", "Jolly", "Divine", "Nebula", "Astral", "Void", "Dark Matter", "Frozen", "Volcanic", "Rainbow", "Diamond", "Candy Cane", "Toxic", "Gold", "Chocolate", "Electric", "Bloom", "Gingerbread", "Sugarplum" }
 local WARNA = { Divine = Color3.fromRGB(255,215,90), Astral = Color3.fromRGB(123,97,255), Void = Color3.fromRGB(148,163,184),
     ["Dark Matter"] = Color3.fromRGB(170,90,255), Frozen = Color3.fromRGB(165,210,255), Volcanic = Color3.fromRGB(255,90,40),
     Rainbow = Color3.fromRGB(255,64,200), Glitched = Color3.fromRGB(0,255,180), Diamond = Color3.fromRGB(120,225,255),
     Toxic = Color3.fromRGB(110,230,60), Gold = Color3.fromRGB(255,205,45), Chocolate = Color3.fromRGB(160,100,60),
     Electric = Color3.fromRGB(255,230,60), Giant = Color3.fromRGB(255,150,40),
-    Nebula = Color3.fromRGB(255,120,230), ["Candy Cane"] = Color3.fromRGB(240,70,80), Bloom = Color3.fromRGB(255,160,200) }
+    Nebula = Color3.fromRGB(255,120,230), ["Candy Cane"] = Color3.fromRGB(240,70,80), Bloom = Color3.fromRGB(255,160,200),
+    Aurora = Color3.fromRGB(110,220,205), Jolly = Color3.fromRGB(232,244,255), Gingerbread = Color3.fromRGB(189,94,39), Sugarplum = Color3.fromRGB(214,136,255) }
 local EMOJI = setmetatable({ Divine = "👑", Astral = "🌌", Void = "🕳️", ["Dark Matter"] = "🌑", Frozen = "❄️", Volcanic = "🌋",
     Rainbow = "🌈", Glitched = "👾", Diamond = "💎", Toxic = "☣️", Gold = "🥇", Chocolate = "🍫", Electric = "⚡", Giant = "🍈",
-    Nebula = "🌠", ["Candy Cane"] = "🍬", Bloom = "🌸" },
+    Nebula = "🌠", ["Candy Cane"] = "🍬", Bloom = "🌸", Aurora = "🎆", Jolly = "🎅", Gingerbread = "🍪", Sugarplum = "🍭" },
     { __index = function() return "🌳" end })
+
+-- v2.1.17: mutasi istimewa BARU dari update game otomatis masuk daftar & jadi target, sekali saja
+-- istimewa = harga >= x1300, atau mutasi khusus event (Limited, peluang pohon 0): Aurora, Jolly, Gingerbread, Sugarplum
+local function istimewa(m) return (tonumber(m.PriceMultiplier) or 0) >= 1300 or (m.Limited == true and (m.Chance or 0) == 0 and not m.TreeChance) end
+pcall(function()
+    local ada = {}
+    for _, n in ipairs(MUTASI) do ada[n] = true end
+    if type(SET.kenal) ~= "table" then SET.kenal = { Divine = true, Astral = true, Glitched = true } end
+    if type(SET.target) ~= "table" then return end
+    local mau = SET.target.Astral or SET.target.Divine or SET.target.Glitched
+    local ubah = false
+    for _, m in ipairs(Config.Mutations or {}) do
+        if istimewa(m) and m.Name ~= "Normal" then
+            if not ada[m.Name] then table.insert(MUTASI, 1, m.Name) end
+            if not SET.kenal[m.Name] then
+                SET.kenal[m.Name] = true; ubah = true
+                if mau and not PRESET then SET.target[m.Name] = true end
+            end
+        end
+    end
+    if ubah then simpan() end
+end)
 
 ----------------------------------------------------------------- notif Discord (opsional)
 -- getgenv().ENG_HUNT_CFG = { KUNCI = "kunci-pembeli", PING = "<@ID>" }  → tanpa KUNCI: masuk ke channel notif ENG STORE
