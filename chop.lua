@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.6.7"
+local VERSI      = "3.6.8"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -305,8 +305,20 @@ end
 ----------------------------------------------------------------- kirim ke Discord
 local function kirim(body)
     if not req then STATE.notif = "executor tidak dukung request"; return false end
-    local ok, r = pcall(req, { Url = URL_NOTIF, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = Http:JSONEncode(body) })
-    local code = ok and r and (r.StatusCode or r.Status) or nil
+    local isi = Http:JSONEncode(body)
+    local ok, r, code
+    -- v3.6.8: kartu temuan dicoba ulang kalau Discord menolak sementara (429, banyak bot kirim bersamaan) / server gagal
+    for coba = 1, (body.embeds and 4 or 1) do
+        ok, r = pcall(req, { Url = URL_NOTIF, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = isi })
+        code = ok and r and tonumber(r.StatusCode or r.Status) or nil
+        if code and code ~= 429 and code < 500 then break end
+        if coba < 4 and body.embeds then
+            local tunggu = 2 * coba
+            if code == 429 then pcall(function() tunggu = tonumber(Http:JSONDecode(r.Body).retry_after) or tunggu end) end
+            task.wait(math.clamp(tunggu, 1, 8) + math.random() * 2)
+            if not STATE.run then break end
+        end
+    end
     STATE.notif = (code and code >= 200 and code < 300) and "OK" or ("gagal " .. tostring(code))
     refreshInfo()
     return STATE.notif == "OK"
