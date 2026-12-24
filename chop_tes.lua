@@ -4,7 +4,7 @@
       Opsional sebelumnya:
         getgenv().ENG_CHOP_CFG = { NAMA_BOT = "engbinatang", AKUN_BOT = {"akun1","akun2"}, LOMPAT_MIN = 120, LOMPAT_MAX = 300 }
       Pembeli (notif ke server sendiri):
-        getgenv().ENG_CHOP_CFG = { KUNCI = "kunci-dari-eng", PING = "<@ID_DISCORD_KAMU>" }
+        getgenv().ENG_CHOP_CFG = { KUNCI = "kunci-dari-eng", PING = "<@ID_DISCORD_KAMU>", SETELAN = "ENG" }
       Banyak akun bot: pakai config yang SAMA di semua akun. Nama di kartu = username Roblox masing-masing
       (NAMA_BOT tidak wajib). Kalau 2+ akun bot di server yang sama, hanya 1 yang mengirim (otomatis).
 
@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.6.9-tes"
+local VERSI      = "3.7.0-tes"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop_tes.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -111,6 +111,39 @@ pcall(function()
         end
     end
 end)
+-- v3.7.0: setelan siap pakai lewat config, tanpa buka menu:  SETELAN = "ENG"
+-- atau buatan sendiri: SETELAN = { MUTASI = {"Astral"}, GIANT = 1000, UJUNG = 1, MUTASI_UJUNG = {"Void"}, HANYA_UJUNG = false }   (GIANT = 0 → mati)
+-- Dipasang sekali per setelan: perubahan lewat menu sesudahnya tetap tersimpan sampai setelannya diganti.
+local SETELAN_SIAP = {
+    ENG = {
+        MUTASI = { "Sugarplum", "Candy Cane", "Jolly", "Glitched", "Gingerbread", "Aurora", "Divine", "Nebula", "Astral" },
+        GIANT = 1000, UJUNG = 1, HANYA_UJUNG = false,
+        MUTASI_UJUNG = { "Sugarplum", "Candy Cane", "Jolly", "Glitched", "Gingerbread", "Aurora", "Divine", "Nebula", "Astral",
+            "Void", "Dark Matter", "Frozen", "Volcanic" },
+    },
+}
+local SIDIK_SETELAN = nil
+pcall(function()
+    pcall(function() SIDIK_SETELAN = Http:JSONDecode(readfile(FILE_SET)).setelan end)
+    local s = CFG.SETELAN
+    if type(s) == "string" then s = SETELAN_SIAP[s:upper()] end
+    if type(s) ~= "table" then return end
+    local function daftar(t) local r = {} for _, m in ipairs(type(t) == "table" and t or {}) do table.insert(r, tostring(m)) end table.sort(r) return table.concat(r, ",") end
+    local sidik = table.concat({ daftar(s.MUTASI), tostring(s.GIANT), tostring(s.UJUNG), daftar(s.MUTASI_UJUNG), tostring(s.HANYA_UJUNG) }, "|")
+    if sidik == SIDIK_SETELAN then return end
+    SIDIK_SETELAN = sidik
+    if type(s.MUTASI) == "table" then
+        local baru = {}
+        for _, m in ipairs(Config.Mutations or {}) do if istimewa(m) and MUTASI[m.Name] then baru[m.Name] = true end end   -- mutasi event baru tetap ikut
+        for _, m in ipairs(s.MUTASI) do baru[m] = true end
+        MUTASI = baru
+    end
+    if type(s.MUTASI_UJUNG) == "table" then MUTASI_UJUNG = {} for _, m in ipairs(s.MUTASI_UJUNG) do MUTASI_UJUNG[m] = true end end
+    local g = tonumber(s.GIANT)
+    if g then GIANT_ON = g > 0; if g > 0 then GIANT_MIN = g end end
+    if tonumber(s.UJUNG) then ZONA_UJUNG = tonumber(s.UJUNG) end
+    if s.HANYA_UJUNG ~= nil then HANYA_UJUNG = s.HANYA_UJUNG and true or false end
+end)
 local function simpanSetting()
     pcall(function()
         if not writefile then return end
@@ -119,7 +152,7 @@ local function simpanSetting()
         for m, v in pairs(MUTASI) do if v then table.insert(l, m) end end
         for m, v in pairs(MUTASI_UJUNG) do if v then table.insert(u, m) end end
         writefile(FILE_SET, Http:JSONEncode({ mutasi = l, giant = GIANT_MIN, giantOn = GIANT_ON, zonaUjung = ZONA_UJUNG,
-            mutasiUjung = u, hanyaUjung = HANYA_UJUNG, kenal = kn }))
+            mutasiUjung = u, hanyaUjung = HANYA_UJUNG, kenal = kn, setelan = SIDIK_SETELAN }))
     end)
 end
 simpanSetting()
