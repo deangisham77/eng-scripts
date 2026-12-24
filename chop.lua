@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.7.0"
+local VERSI      = "3.7.1"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -533,6 +533,9 @@ kirimKartu0 = function(cepat)
         end
         embed.fields = { { name = "📍 Daftar", value = table.concat(baris, "\n") }, { name = "⏳ Hilang", value = hilang, inline = true } }
     end
+    -- v3.7.1: kotak salin untuk HP (username bot & link server)
+    table.insert(embed.fields, { name = "📋 Username bot", value = "``" .. lp.Name .. "``", inline = false })
+    table.insert(embed.fields, { name = "🔗 Link server", value = "``" .. join .. "``", inline = false })
     local tag = PING
     for _, x in ipairs(daftar) do
         local vip = x.giant >= VIP_GIANT
