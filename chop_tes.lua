@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.8.0-tes"
+local VERSI      = "3.9.0-tes"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop_tes.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -22,7 +22,7 @@ local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
 pcall(function() if getgenv and type(getgenv().ENG_CHOP_STOP) == "function" then getgenv().ENG_CHOP_STOP(); task.wait(0.5) end end)
 -- mode hemat dipasang PALING AWAL supaya lonjakan memori saat mulai lebih kecil
 if CFG.HEMAT ~= false then
-    pcall(function() if setfpscap then setfpscap(tonumber(CFG.FPS) or 15) end end)
+    pcall(function() if setfpscap then setfpscap(tonumber(CFG.FPS) or 10) end end)
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
     pcall(function() settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01 end)
     pcall(function() UserSettings():GetService("UserGameSettings").MasterVolume = 0 end)
@@ -633,12 +633,24 @@ local function zonaDariTeks(teks)
     end
     return cocok
 end
+-- v3.9.0: pengumuman yang bukan target diabaikan TANPA memuat zonanya (dulu tiap pengumuman = satu zona dimuat)
+local function pengumumanTarget(polos, zn)
+    local t = string.lower(polos)
+    local g = tonumber(string.match(t, "giant%s*%+?(%d+)%%"))
+    if GIANT_ON and g and g >= GIANT_MIN then return true end
+    for m, on in pairs(MUTASI) do if on and string.find(t, string.lower(m), 1, true) then return true end end
+    if ujungAktif() and (zn == nil or zn >= zonaMin()) then
+        for m, on in pairs(MUTASI_UJUNG) do if on and string.find(t, string.lower(m), 1, true) then return true end end
+    end
+    return false
+end
 local function onPengumuman(teks)
     if typeof(teks) ~= "string" or not STATE.run then return end
     local polos = string.gsub(teks, "<[^>]->", "")
     if not string.find(string.lower(polos), "appeared", 1, true) then return end
     task.spawn(function()
         local zn = zonaDariTeks(polos)
+        if not pengumumanTarget(polos, zn) then return end
         if zn then
             if zn >= zonaAwalScan() then scanZona(zn, 4) end   -- mode hanya zona ujung: zona depan diabaikan
         else
@@ -661,7 +673,7 @@ end)
 -- Matikan: getgenv().ENG_CHOP_CFG = { HEMAT = false }   ·   layar 3D tetap nyala: { LAYAR3D = true }   ·   FPS lain: { FPS = 20 }
 local HEMAT = CFG.HEMAT ~= false
 if HEMAT then
-    pcall(function() if setfpscap then setfpscap(tonumber(CFG.FPS) or 15) end end)
+    pcall(function() if setfpscap then setfpscap(tonumber(CFG.FPS) or 10) end end)
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
     pcall(function() settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01 end)
     pcall(function()
@@ -671,7 +683,41 @@ if HEMAT then
     end)
     pcall(function() workspace.Terrain.Decoration = false end)
     pcall(function() UserSettings():GetService("UserGameSettings").MasterVolume = 0 end)
-    if CFG.LAYAR3D ~= true then pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(false) end) end
+    if CFG.LAYAR3D ~= true then
+        pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(false) end)
+        -- v3.9.0: layar 3D toh mati → tekstur & efek dilepas dari memori (±130 MB per tab), GUI game disembunyikan.
+        -- Dicicil sedikit demi sedikit supaya tidak bikin macet; diulang tiap 5 menit untuk benda yang baru dimuat.
+        -- Tampilan kembali normal setelah masuk ulang ke game. Matikan: { RINGAN = false }
+        if CFG.RINGAN ~= false then
+            local function lepas(d)
+                if d:IsA("Decal") then if d.Texture ~= "" then d.Texture = "" end          -- termasuk Texture
+                elseif d:IsA("MeshPart") then if d.TextureID ~= "" then d.TextureID = "" end
+                elseif d:IsA("SpecialMesh") then if d.TextureId ~= "" then d.TextureId = "" end
+                elseif d:IsA("SurfaceAppearance") then d:Destroy()
+                elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Light") then if d.Enabled then d.Enabled = false end
+                elseif d:IsA("Sound") then if d.Playing then d:Stop() end end
+            end
+            task.spawn(function()
+                task.wait(12)
+                while STATE.run do
+                    for i, d in ipairs(workspace:GetDescendants()) do
+                        pcall(lepas, d)
+                        if i % 300 == 0 then task.wait(0.1); if not STATE.run then return end end
+                    end
+                    for _ = 1, 30 do if not STATE.run then return end task.wait(10) end
+                end
+            end)
+            STATE.guiMati = {}
+            task.delay(6, function()
+                if not STATE.run then return end
+                pcall(function()
+                    for _, g in ipairs(lp.PlayerGui:GetChildren()) do
+                        if g:IsA("ScreenGui") and g.Enabled and g ~= UI.sg then g.Enabled = false; table.insert(STATE.guiMati, g) end
+                    end
+                end)
+            end)
+        end
+    end
 end
 
 ----------------------------------------------------------------- anti AFK + auto rejoin
@@ -748,11 +794,15 @@ end
 
 -- v3.8.0: tanda hidup tiap menit ke server ENG STORE. Kalau berhenti ±4 menit (crash, keluar game, internet putus),
 -- server mengirim notif 🔴 OFFLINE ke channel yang sama. Dihentikan sengaja = tidak dianggap offline.
+local function memoriMB()
+    local ok, m = pcall(function() return math.floor(game:GetService("Stats"):GetTotalMemoryUsageMb()) end)
+    return ok and m or nil
+end
 local function detak(berhenti)
     if not req then return end
     if not berhenti then ambilFoto() end
     pcall(req, { Url = URL_NOTIF, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
-        Body = Http:JSONEncode({ detak = 1, akun = lp.Name, sid = STATE.sid, ping = PING, foto = FOTO or nil, stop = berhenti or nil }) })
+        Body = Http:JSONEncode({ detak = 1, akun = lp.Name, sid = STATE.sid, ping = PING, foto = FOTO or nil, mem = memoriMB(), stop = berhenti or nil }) })
 end
 STATE.sid = Http:GenerateGUID(false)
 if CFG.OFFLINE ~= false then
@@ -770,6 +820,7 @@ STATE.stop = function()
     if HEMAT then
         pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true) end)
         pcall(function() if setfpscap then setfpscap(60) end end)
+        for _, g in ipairs(STATE.guiMati or {}) do pcall(function() g.Enabled = true end) end
     end
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() UI.cSeret:Disconnect() end)
@@ -936,8 +987,8 @@ local function perluMuatPaksa()
         if on then
             if not (Config and Config.mutation) then return true end
             local info = Config.mutation(m)
-            -- mutasi khusus event (peluang pohon 0, mis. Aurora/Jolly) tidak perlu memaksa muat zona jauh
-            if info and not info.Announce and ((info.Chance or 0) > 0 or info.TreeChance) then return true end
+            -- mutasi khusus event (Aurora, Jolly, Candy Cane, …) tidak memaksa muat zona jauh: tetap dicek di zona yang termuat
+            if info and not info.Announce and (info.Chance or 0) > 0 then return true end
         end
     end
     return false
@@ -994,7 +1045,7 @@ local function loopScan(gen)
             .. ((tonumber(gagal) or 0) > 0 and (" · %d zona dimuat bergiliran"):format(gagal) or ""), C.hijau)
         refreshInfo()
         STATE.detak = os.clock()
-        task.wait(3)   -- jeda antar putaran; pohon baru di zona termuat tetap terdeteksi langsung lewat jalur langsung
+        task.wait(5)   -- jeda antar putaran; pohon baru di zona termuat tetap terdeteksi langsung lewat jalur langsung
     end
 end
 
