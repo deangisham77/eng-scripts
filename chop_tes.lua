@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.7.2-tes"
+local VERSI      = "3.8.0-tes"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop_tes.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -354,8 +354,30 @@ local function refreshInfo()
 end
 
 ----------------------------------------------------------------- kirim ke Discord
+local FOTO   -- foto profil bot (nil = belum diambil, false = gagal)
+local fotoAntre = false
+local function ambilFoto()
+    local t0 = os.clock()
+    while fotoAntre and os.clock() - t0 < 6 do task.wait(0.1) end   -- pesan lain sedang mengambil fotonya
+    if FOTO == nil then
+        FOTO, fotoAntre = false, true
+        pcall(function()
+            for _ = 1, 3 do
+                local r = req({ Url = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=" .. lp.UserId .. "&size=150x150&format=Png&isCircular=false", Method = "GET" })
+                local d = Http:JSONDecode(r.Body).data[1]
+                if d and d.state == "Completed" and d.imageUrl then FOTO = d.imageUrl; break end
+                task.wait(1)
+            end
+        end)
+        fotoAntre = false
+    end
+end
 local function kirim(body)
     if not req then STATE.notif = "executor tidak dukung request"; return false end
+    -- v3.8.0: profil pengirim = akun Roblox bot (nama + foto), jadi langsung kelihatan bot mana yang kirim
+    if not string.find(string.lower(lp.Name), "discord", 1, true) then body.username = lp.Name end
+    ambilFoto()
+    if FOTO then body.avatar_url = FOTO end
     local isi = Http:JSONEncode(body)
     local ok, r, code
     -- v3.6.8: kartu temuan dicoba ulang kalau Discord menolak sementara (429, banyak bot kirim bersamaan) / server gagal
@@ -376,6 +398,11 @@ local function kirim(body)
 end
 
 local IKON
+-- kartu info (aktif / masih jalan / dihentikan / tes). eng_info = server tidak menambahkan tag ke kartu ini
+local function kirimInfo(judul, warna, baris)
+    return kirim({ eng_info = 1, embeds = { { color = warna, description = ("## Username : ``%s``\n**%s**\n%s"):format(lp.Name, judul, baris),
+        footer = { text = "ENG STORE • Chop a Tree and Grow an Egg", icon_url = IKON }, timestamp = DateTime.now():ToIsoDate() } } })
+end
 task.spawn(function()
     pcall(function()
         local r = req({ Url = "https://thumbnails.roblox.com/v1/games/icons?universeIds=" .. game.GameId .. "&size=150x150&format=Png", Method = "GET" })
@@ -408,6 +435,23 @@ local function harga(n) return (Config and Config.formatCash and Config.formatCa
 
 ----------------------------------------------------------------- deteksi
 local TEMUAN, sudah = {}, {}
+-- v3.8.0: nama zona & XP buah untuk kartu (dibaca dari data game; kalau tidak ketemu, barisnya dilewati)
+local okTrees, Trees = pcall(function() return require(RS.EggGame:WaitForChild("Trees", 10)) end)
+local function namaZona(z)
+    local ok, n = pcall(function() return Trees.Zones[z].Name end)
+    return okTrees and ok and type(n) == "string" and n or nil
+end
+local function xpBuah(tree, z, parts, mut, giant)
+    local ok, x = pcall(function()
+        local f = tree:FindFirstChild("HangingFruit")
+        local langsung = f and tonumber(f:GetAttribute("XP")) or tonumber(tree:GetAttribute("XP"))
+        if langsung then return langsung end
+        local dasar = tonumber(Config.Fruits[z].XP)
+        local kali = tonumber(Config.fruitXPMultiplier(mut, giant))
+        return dasar * kali
+    end)
+    return ok and tonumber(x) or nil
+end
 
 local function cekPohon(tree, zonaNo)
     if tree:GetAttribute("OnlyFor") ~= nil then return end   -- pohon pribadi tutorial: tidak terlihat pemain lain
@@ -437,7 +481,7 @@ local function cekPohon(tree, zonaNo)
     for _, p in ipairs(kena) do local m = Config and Config.mutation and Config.mutation(p); kali = math.max(kali, m and m.PriceMultiplier or 0) end
     local nama = table.concat(kena, " + ")
     if besar then nama = (nama ~= "" and (nama .. " · ") or "") .. "Giant +" .. giant .. "%" end
-    local t = { buah = buah, zona = zonaNo, kena = kena, giant = besar and giant or 0, harga = hargaBuah, kali = kali,
+    local t = { buah = buah, zona = zonaNo, xp = xpBuah(tree, zonaNo, parts, mut, giant), kena = kena, giant = besar and giant or 0, harga = hargaBuah, kali = kali,
         nama = nama .. (lewatUjung and " 🎯" or ""), utama = kena[1] or "Giant", ujung = lewatUjung }
     table.insert(TEMUAN, t)
     table.insert(daftarTemuan, 1, ("%s <b>%s</b> %s · Z%d · <font color='#878fa0'>%s</font>"):format(EMOJI[t.utama], nama, buah, zonaNo, jamWIB("%H:%M")))
@@ -528,42 +572,31 @@ kirimKartu0 = function(cepat)
     local hilang = sisa and ("<t:%d:R>"):format(os.time() + sisa) or "beberapa menit"
     table.sort(daftar, function(a, b) return (a.kali * 1000 + a.giant) > (b.kali * 1000 + b.giant) end)
     local t = daftar[1]
-    local function hargaTeks(x) return x.harga and (harga(x.harga) .. (x.kali > 0 and (" (x" .. x.kali .. ")") or "")) or "-" end
+    local function xpTeks(n) return (Config.formatXP and Config.formatXP(n)) or (Config.formatNumber and Config.formatNumber(n)) or tostring(n) end
     local embed = {
         color = WARNA[t.utama] or 0xFFFFFF,
         thumbnail = (urlBuah(t.buah) or IKON) and { url = urlBuah(t.buah) or IKON } or nil,
-        footer = { text = ("ENG STORE · Chop a Tree · akun %s%s"):format(LABEL, cepat and " · ⚡ instan" or ""), icon_url = IKON },
+        footer = { text = "ENG STORE • Chop a Tree and Grow an Egg", icon_url = IKON },
         timestamp = DateTime.now():ToIsoDate(),
     }
-    local sub
-    if #daftar == 1 then
-        sub = ("%s %s — %s"):format(EMOJI[t.utama], t.nama:upper(), t.buah)
-        embed.fields = {
-            { name = "📍 Zona", value = "**" .. t.zona .. "**", inline = true },
-            { name = "⏳ Hilang", value = hilang, inline = true },
-            { name = "💰 Harga", value = hargaTeks(t), inline = true },
-        }
-    else
-        sub = ("%s %d BUAH LANGKA"):format(EMOJI[t.utama], #daftar)
-        local baris = {}
-        for i, x in ipairs(daftar) do
-            if i > 10 then table.insert(baris, ("…dan %d lainnya"):format(#daftar - 10)); break end
-            table.insert(baris, ("%s **Zona %d** · %s %s · %s"):format(EMOJI[x.utama], x.zona, x.nama, x.buah, hargaTeks(x)))
-        end
-        embed.fields = { { name = "📍 Daftar", value = table.concat(baris, "\n") }, { name = "⏳ Hilang", value = hilang, inline = true } }
+    -- judul besar "👑 DIVINE — Iron Pinecone" di tiap temuan supaya pembeli langsung paham
+    local isi = {}
+    for i, x in ipairs(daftar) do
+        if i > 10 then table.insert(isi, ("…dan %d lainnya"):format(#daftar - 10)); break end
+        local nz = namaZona(x.zona)
+        table.insert(isi, ("%s %s %s — %s\n📍 **Zona %d**%s\n💰 Harga: **%s**%s"):format(#daftar == 1 and "##" or "###", EMOJI[x.utama], x.nama:upper(), x.buah,
+            x.zona, nz and (" • " .. nz) or "", x.harga and harga(x.harga) or "-", x.xp and (" • XP: " .. tostring(xpTeks(x.xp))) or ""))
     end
-    -- v3.7.1: kotak salin untuk HP (username bot & link server)
-    table.insert(embed.fields, { name = "📋 Username bot", value = "``" .. lp.Name .. "``", inline = false })
-    table.insert(embed.fields, { name = "🔗 Link server", value = "``" .. join .. "``", inline = false })
     local tag = PING
     for _, x in ipairs(daftar) do
         local vip = x.giant >= VIP_GIANT
         for _, p in ipairs(x.kena) do if VIP_MUTASI[p] then vip = true end end
         if vip and PING_VIP ~= "" then tag = (tag ~= "" and (tag .. " ") or "") .. PING_VIP; break end
     end
-    embed.description = ("# 🤖 %s\n## %s\n### [▶ JOIN SERVER](%s)"):format(LABEL, sub, join) .. (tag ~= "" and ("\n🔔 " .. tag) or "") .. catatanPS
-    local ringkas = (#daftar == 1) and ("%s %s %s · Zona %d · %s"):format(EMOJI[t.utama], t.nama, t.buah, t.zona, LABEL)
-        or ("%s %d buah langka · %s"):format(EMOJI[t.utama], #daftar, LABEL)
+    embed.description = ("## Username : ``%s``\n**[Masuk ke server ini](%s)**\n👥 Pemain **%d/%d** • ⏱️ Pohon reset %s\n🔎 Total temuan **%d**"):format(
+        lp.Name, join, #Players:GetPlayers(), Players.MaxPlayers, hilang, STATE.kirimTotal + 1) .. catatanPS .. "\n" .. string.rep("─", 22) .. "\n" .. table.concat(isi, "\n")
+    local ringkas = (#daftar == 1) and ("%s %s %s · Zona %d"):format(EMOJI[t.utama], t.nama, t.buah, t.zona)
+        or ("%s %d buah langka"):format(EMOJI[t.utama], #daftar)
     if kirim({ content = ringkas .. (tag ~= "" and (" " .. tag) or ""), embeds = { embed }, allowed_mentions = { parse = { "users", "roles" } } }) then STATE.kirimTotal += 1 end
     refreshInfo()
     sedangKirim = false
@@ -713,7 +746,26 @@ do
     end
 end
 
+-- v3.8.0: tanda hidup tiap menit ke server ENG STORE. Kalau berhenti ±4 menit (crash, keluar game, internet putus),
+-- server mengirim notif 🔴 OFFLINE ke channel yang sama. Dihentikan sengaja = tidak dianggap offline.
+local function detak(berhenti)
+    if not req then return end
+    if not berhenti then ambilFoto() end
+    pcall(req, { Url = URL_NOTIF, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
+        Body = Http:JSONEncode({ detak = 1, akun = lp.Name, sid = STATE.sid, ping = PING, foto = FOTO or nil, stop = berhenti or nil }) })
+end
+STATE.sid = Http:GenerateGUID(false)
+if CFG.OFFLINE ~= false then
+    task.spawn(function()
+        while STATE.run do
+            detak()
+            for _ = 1, 60 do if not STATE.run then break end task.wait(1) end
+        end
+    end)
+end
+
 STATE.stop = function()
+    if STATE.run and CFG.OFFLINE ~= false then task.spawn(detak, true) end
     STATE.run = false
     if HEMAT then
         pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true) end)
@@ -726,12 +778,12 @@ STATE.stop = function()
 end
 pcall(function() if getgenv then getgenv().ENG_CHOP_STOP = STATE.stop end end)
 UI.bStop.MouseButton1Click:Connect(function()
-    kirim({ content = ("⏹️ Notifier **%s** dihentikan manual."):format(LABEL) })
+    kirimInfo("⏹️ Notifier dihentikan manual", 0x94A3B8, "Bot ini tidak memantau lagi sampai script dijalankan ulang.")
     STATE.stop()
 end)
 UI.bTes.MouseButton1Click:Connect(function()
     UI.bTes.Text = "Mengirim..."
-    local ok = kirim({ content = ("🧪 Tes notif dari **%s** · server `%s` — koneksi OK"):format(LABEL, game.JobId) })
+    local ok = kirimInfo("🧪 Tes notif: koneksi OK", 0x60A5FA, ("👥 Pemain **%d/%d**"):format(#Players:GetPlayers(), Players.MaxPlayers))
     UI.bTes.Text = ok and "✓  Terkirim" or "✗  Gagal"
     task.delay(2, function() pcall(function() UI.bTes.Text = "🧪  Tes Notif" end) end)
 end)
@@ -839,12 +891,12 @@ if not okCfg or not TreeZones then
     return
 end
 
-kirim({ content = ("✅ Notifier **%s** aktif (v%s) — memantau %s · server `%s`"):format(LABEL, VERSI, teksZona(), game.JobId) })
+kirimInfo("✅ Notifier aktif", 0x22C55E, ("📍 Memantau **%s**\n👥 Pemain **%d/%d** • 🔖 v%s"):format(teksZona(), #Players:GetPlayers(), Players.MaxPlayers, VERSI))
 
 task.spawn(function()
     while STATE.run and LAPOR_JAM > 0 do
         for _ = 1, LAPOR_JAM * 360 do if not STATE.run then return end; task.wait(10) end
-        kirim({ content = ("💚 Notifier **%s** masih jalan · %s WIB · putaran %d · server `%s`"):format(LABEL, jamWIB("%d-%m %H:%M"), STATE.putaran, game.JobId) })
+        kirimInfo("💚 Notifier masih jalan", 0x22C55E, ("🔁 Putaran **%d** • 🔎 Total temuan **%d**\n👥 Pemain **%d/%d**"):format(STATE.putaran, STATE.kirimTotal, #Players:GetPlayers(), Players.MaxPlayers))
     end
 end)
 
