@@ -14,7 +14,7 @@
         2. SCAN    — keliling 22 zona terus-menerus (cadangan + mutasi/Giant yang tidak diumumkan game)
 ]]
 
-local VERSI      = "3.9.0-tes"
+local VERSI      = "3.9.1-tes"
 local URL_SCRIPT = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/chop_tes.lua"
 
 local CFG        = (getgenv and getgenv().ENG_CHOP_CFG) or {}
@@ -61,7 +61,7 @@ local req     = (syn and syn.request) or http_request or request or (http and ht
 local okCfg, Config = pcall(function() return require(RS:WaitForChild("EggGame", 20):WaitForChild("Config", 20)) end)
 local TreeZones = workspace:WaitForChild("Lobby", 20) and workspace.Lobby:WaitForChild("TreeZones", 20)
 
-local PUSAT = {136,189,245,301,354,411,468,523,578,637,691,749,805,858,917,973,1029,1085,1141,1197,1253,1309,1365,1421,1477,1533,1589,1645}   -- 26-28 = Cyber Lab, Orbital Station, Quantum Core (update 19 Des)
+local PUSAT = {136,189,245,301,354,411,468,523,578,637,691,749,805,858,917,973,1029,1085,1141,1197,1253,1309,1365,1421,1477,1533,1589,1645,1701}   -- 26-28 = Cyber Lab, Orbital Station, Quantum Core (19 Des), 29 = Galaxy Graveyard (26 Des)
 local function jumlahZona() local n = #PUSAT; pcall(function() n = math.max(n, #TreeZones:GetChildren()) end); return n end
 local function zonaMin()                     -- zona pertama yang dipantau (target zona ujung)
     local nz = jumlahZona()
@@ -410,26 +410,6 @@ task.spawn(function()
     end)
 end)
 
--- gambar buah (ikon resmi dari game) → URL gambar publik lewat API thumbnail Roblox, disimpan di cache
-local ikonBuah = {}
-local function urlBuah(nama)
-    if ikonBuah[nama] ~= nil then return ikonBuah[nama] or nil end
-    local url = false
-    pcall(function()
-        local im = RS:FindFirstChild("Assets") and RS.Assets:FindFirstChild("Vectors") and RS.Assets.Vectors:FindFirstChild("Food")
-        im = im and im:FindFirstChild(nama)
-        local id = im and string.match(tostring(im.Image), "%d+")
-        if not id then return end
-        for _ = 1, 3 do
-            local r = req({ Url = "https://thumbnails.roblox.com/v1/assets?assetIds=" .. id .. "&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false", Method = "GET" })
-            local d = Http:JSONDecode(r.Body).data[1]
-            if d and d.state == "Completed" and d.imageUrl then url = d.imageUrl; break end
-            task.wait(1)
-        end
-    end)
-    ikonBuah[nama] = url
-    return url or nil
-end
 
 local function harga(n) return (Config and Config.formatCash and Config.formatCash(n)) or tostring(n) end
 
@@ -575,7 +555,6 @@ kirimKartu0 = function(cepat)
     local function xpTeks(n) return (Config.formatXP and Config.formatXP(n)) or (Config.formatNumber and Config.formatNumber(n)) or tostring(n) end
     local embed = {
         color = WARNA[t.utama] or 0xFFFFFF,
-        thumbnail = (urlBuah(t.buah) or IKON) and { url = urlBuah(t.buah) or IKON } or nil,
         footer = { text = "ENG STORE • Chop a Tree and Grow an Egg", icon_url = IKON },
         timestamp = DateTime.now():ToIsoDate(),
     }
@@ -742,38 +721,59 @@ do
         end
     end)
     local TS, GS = game:GetService("TeleportService"), game:GetService("GuiService")
-    local sedangRejoin, gagalSama = false, 0
+    local sedangRejoin, initGagal = false, false
     local JOB = game.JobId
+    local function kodeError() local ok, kode = pcall(function() return GS:GetErrorCode() end); return ok and tostring(kode) or "" end
     -- benar-benar terputus? (bukan sekadar pesan error biasa dari game)
     local function benarTerputus()
-        local ok, kode = pcall(function() return GS:GetErrorCode() end)
-        local k = ok and tostring(kode) or ""
+        local k = kodeError()
         return k:find("Disconnect") ~= nil or k:find("Timeout") ~= nil or k:find("ServerShutdown") ~= nil
             or k:find("ConnectionLost") ~= nil or k:find("Kick") ~= nil
     end
+    -- v3.9.1: terus mencoba sampai berhasil. Dulu berhenti selamanya kalau teleport diam tanpa pesan gagal
+    -- atau pesan gagalnya terlambat. Jeda makin lama (maks 5 menit) + acak supaya banyak bot tidak masuk bersamaan.
     local function masukLagi(alasan)
         if not STATE.run or sedangRejoin then return end
-        sedangRejoin = true
+        sedangRejoin, STATE.putus = true, true
         local diPS = false
         pcall(function() diPS = game.PrivateServerId ~= "" end)
-        if gagalSama == 0 then
-            kirim({ content = ("⚠️ Notifier **%s** terputus (%s) — masuk lagi ke %s yang sama..."):format(LABEL, alasan, diPS and "PRIVATE SERVER" or "server") })
-        end
-        task.wait(5)
-        if diPS or gagalSama < 2 then
-            -- PS: JANGAN PERNAH pindah ke server publik — terus coba masuk ke PS yang sama
-            pcall(function() TS:TeleportToPlaceInstance(game.PlaceId, JOB, lp) end)
-            if diPS and gagalSama == 3 then
-                kirim({ content = ("🚨 Notifier **%s** gagal masuk lagi ke PRIVATE SERVER (%d kali) — kemungkinan PS di-restart (mis. update game). Tolong masukkan bot ke PS secara manual lewat link PS."):format(LABEL, gagalSama)
-                    .. (PING ~= "" and (" " .. PING) or "") })
+        local tutup = kodeError():find("ServerShutdown") ~= nil      -- server ditutup (mis. update game): server lama sudah tidak ada
+        task.spawn(function()
+            kirim({ content = ("⚠️ Notifier **%s** terputus (%s) — masuk lagi ke %s..."):format(LABEL, alasan, diPS and "PRIVATE SERVER yang sama" or (tutup and "server baru" or "server yang sama")) })
+        end)
+        task.spawn(function()
+            local n = 0
+            task.wait(5 + math.random() * 5)
+            while STATE.run do
+                n += 1
+                initGagal = false
+                if n > 1 then pcall(function() TS:TeleportCancel() end) end
+                pcall(function() GS:ClearError() end)
+                -- PS: JANGAN pindah ke server publik, kecuali pembeli mengizinkan lewat { PS_KE_PUBLIK = true }
+                local sama
+                if diPS then sama = not (CFG.PS_KE_PUBLIK == true and n > 5) else sama = n <= 2 and not tutup end
+                local ok = pcall(function()
+                    if sama then TS:TeleportToPlaceInstance(game.PlaceId, JOB, lp) else TS:Teleport(game.PlaceId, lp) end
+                end)
+                STATE.cobaMasuk = n
+                pcall(setStatus, ("Terputus — mencoba masuk lagi (%d)…"):format(n), C.kuning)
+                local t0 = os.clock()
+                while ok and STATE.run and not initGagal and os.clock() - t0 < 45 do task.wait(0.5) end
+                if not STATE.run then return end
+                if n == 5 then
+                    task.spawn(kirim, { content = (diPS
+                        and "🚨 Notifier **%s** belum bisa masuk lagi ke PRIVATE SERVER (%d kali) — kemungkinan PS di-restart (mis. update game). Bot tetap mencoba. Kalau belum aktif juga, masukkan manual lewat link PS."
+                        or "🚨 Notifier **%s** belum bisa masuk lagi (%d kali). Bot tetap mencoba. Kalau belum aktif juga, buka ulang Roblox di HP/cloud phone itu."):format(LABEL, n)
+                        .. (PING ~= "" and (" " .. PING) or "") })
+                end
+                local jeda = math.min(300, 5 * 2 ^ math.min(n, 6)) + math.random(0, 10)
+                local t1 = os.clock()
+                while STATE.run and os.clock() - t1 < jeda do task.wait(0.5) end
             end
-        else
-            pcall(function() TS:Teleport(game.PlaceId, lp) end)                        -- server publik penuh/tutup → server lain
-        end
-        task.delay(diPS and 30 or 25, function() sedangRejoin = false end)
+        end)
     end
     table.insert(conns, TS.TeleportInitFailed:Connect(function(p)
-        if p == lp and sedangRejoin then gagalSama += 1; sedangRejoin = false; task.delay(3, function() masukLagi("coba ulang") end) end
+        if p == lp then initGagal = true end
     end))
     table.insert(conns, GS.ErrorMessageChanged:Connect(function(msg)
         if not STATE.run or not msg or msg == "" then return end
@@ -788,7 +788,11 @@ do
     if q then
         local cfgStr = ""
         pcall(function() cfgStr = "getgenv().ENG_CHOP_CFG=game:GetService('HttpService'):JSONDecode([==[" .. Http:JSONEncode(CFG) .. "]==]);" end)
-        pcall(q, cfgStr .. 'loadstring(game:HttpGet("' .. URL_SCRIPT .. '?v="..os.time()))()')
+        pcall(function() local hapus = clear_teleport_queue or clearteleportqueue; if hapus then hapus() end end)
+        -- script yang pernah dijalankan berkali-kali punya banyak antrean → hanya yang terakhir yang jalan; unduhan gagal dicoba lagi
+        pcall(q, cfgStr .. 'local t={};getgenv().ENG_CHOP_ANTRE=t;if not game:IsLoaded() then game.Loaded:Wait() end;task.wait(2);'
+            .. 'for i=1,8 do if getgenv().ENG_CHOP_ANTRE~=t then break end;local ok,s=pcall(function() return game:HttpGet("' .. URL_SCRIPT .. '?v="..os.time()) end);'
+            .. 'local f=ok and loadstring(s);if f then f();break end;task.wait(10*i) end')
     end
 end
 
@@ -808,7 +812,7 @@ STATE.sid = Http:GenerateGUID(false)
 if CFG.OFFLINE ~= false then
     task.spawn(function()
         while STATE.run do
-            detak()
+            if not STATE.putus then detak() end       -- terputus dari game = jangan dianggap hidup (dulu tab "Koneksi Terputus" terlihat online)
             for _ = 1, 60 do if not STATE.run then break end task.wait(1) end
         end
     end)
