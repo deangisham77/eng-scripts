@@ -3,7 +3,7 @@
      temuan ditampilkan di layar & ditandai di pohonnya, kamu sendiri yang jalan ke sana dan menebang.
      loadstring(game:HttpGet("https://raw.githubusercontent.com/deangisham77/eng-scripts/main/hunt.lua"))()
 ]]
-local VERSI = "1.2.2"
+local VERSI = "1.3.0"
 local URL   = "https://raw.githubusercontent.com/deangisham77/eng-scripts/main/hunt.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -24,7 +24,7 @@ local JOB     = game.JobId
 
 local okCfg, Config = pcall(function() return require(RS:WaitForChild("EggGame", 20):WaitForChild("Config", 20)) end)
 local TreeZones = workspace:WaitForChild("Lobby", 20) and workspace.Lobby:WaitForChild("TreeZones", 20)
-local PUSAT = {136,189,245,301,354,411,468,523,578,637,691,749,805,858,917,973,1029,1085,1141,1197,1253,1309,1365,1421,1477,1533,1589,1645}   -- 26-28 = Cyber Lab, Orbital Station, Quantum Core (update 19 Des)
+local PUSAT = {136,189,245,301,354,411,468,523,578,637,691,749,805,858,917,973,1029,1085,1141,1197,1253,1309,1365,1421,1477,1533,1589,1645,1701}   -- 26-28 = Cyber Lab, Orbital Station, Quantum Core (19 Des), 29 = Galaxy Graveyard (26 Des)
 
 ----------------------------------------------------------------- setting (tersimpan di file executor)
 local FILE_SET, FILE_DIKUNJUNGI, FILE_GAGAL = "ENG_hunt_setting.json", "ENG_hunt_server.json", "ENG_hunt_gagal.json"
@@ -48,17 +48,44 @@ end)
 if type(SET.target) == "table" and SET.target.Nebula == nil and (SET.target.Astral or SET.target.Divine) then SET.target.Nebula = true end   -- mutasi baru update 19 Des
 local function simpan() pcall(function() if writefile then writefile(FILE_SET, Http:JSONEncode(SET)) end end) end
 
-local MUTASI = { "Glitched", "Divine", "Nebula", "Astral", "Void", "Dark Matter", "Frozen", "Volcanic", "Rainbow", "Diamond", "Candy Cane", "Toxic", "Gold", "Chocolate", "Electric", "Bloom" }
+local MUTASI = { "Aurora", "Glitched", "Jolly", "Divine", "Nebula", "Astral", "Void", "Dark Matter", "Frozen", "Volcanic", "Gingerbread", "Sugarplum", "Candy Cane", "Rainbow", "Diamond", "Toxic", "Gold", "Chocolate", "Electric", "Bloom" }
 local WARNA = { Divine = Color3.fromRGB(255,215,90), Astral = Color3.fromRGB(123,97,255), Void = Color3.fromRGB(148,163,184),
     ["Dark Matter"] = Color3.fromRGB(170,90,255), Frozen = Color3.fromRGB(165,210,255), Volcanic = Color3.fromRGB(255,90,40),
     Rainbow = Color3.fromRGB(255,64,200), Glitched = Color3.fromRGB(0,255,180), Diamond = Color3.fromRGB(120,225,255),
     Toxic = Color3.fromRGB(110,230,60), Gold = Color3.fromRGB(255,205,45), Chocolate = Color3.fromRGB(160,100,60),
     Electric = Color3.fromRGB(255,230,60), Giant = Color3.fromRGB(255,150,40),
-    Nebula = Color3.fromRGB(255,120,230), ["Candy Cane"] = Color3.fromRGB(240,70,80), Bloom = Color3.fromRGB(255,160,200) }
+    Nebula = Color3.fromRGB(255,120,230), ["Candy Cane"] = Color3.fromRGB(240,70,80), Bloom = Color3.fromRGB(255,160,200),
+    Aurora = Color3.fromRGB(110,235,200), Jolly = Color3.fromRGB(232,244,255), Gingerbread = Color3.fromRGB(225,140,80), Sugarplum = Color3.fromRGB(214,136,255) }
 local EMOJI = setmetatable({ Divine = "👑", Astral = "🌌", Void = "🕳️", ["Dark Matter"] = "🌑", Frozen = "❄️", Volcanic = "🌋",
     Rainbow = "🌈", Glitched = "👾", Diamond = "💎", Toxic = "☣️", Gold = "🥇", Chocolate = "🍫", Electric = "⚡", Giant = "🍈",
-    Nebula = "🌠", ["Candy Cane"] = "🍬", Bloom = "🌸" },
+    Nebula = "🌠", ["Candy Cane"] = "🍬", Bloom = "🌸", Aurora = "🎆", Jolly = "🎅", Gingerbread = "🍪", Sugarplum = "🍭" },
     { __index = function() return "🌳" end })
+
+-- mutasi baru dari update game ikut otomatis: masuk daftar tombol, dan yang langka (harga >= x1300 / khusus event) langsung jadi target
+do
+    local kenal = {}
+    for _, m in ipairs(type(SET.kenal) == "table" and SET.kenal or { "Glitched", "Divine", "Nebula", "Astral", "Void", "Dark Matter", "Frozen",
+        "Volcanic", "Rainbow", "Diamond", "Candy Cane", "Toxic", "Gold", "Chocolate", "Electric", "Bloom", "Normal", "Shiny", "Wet" }) do kenal[m] = true end
+    if type(SET.target) ~= "table" then SET.target = {} end
+    local mau = SET.target.Divine or SET.target.Astral or SET.target.Glitched
+    for _, m in ipairs(okCfg and type(Config) == "table" and type(Config.Mutations) == "table" and Config.Mutations or {}) do
+        local n = m.Name
+        if type(n) == "string" then
+            if n ~= "Normal" and n ~= "Shiny" and n ~= "Wet" and not table.find(MUTASI, n) then
+                table.insert(MUTASI, 1, n)
+                if typeof(m.Color) == "Color3" and not WARNA[n] then WARNA[n] = m.Color end
+            end
+            if not kenal[n] then
+                local langka = (tonumber(m.PriceMultiplier) or 0) >= 1300 or (m.Limited == true and (tonumber(m.Chance) or 0) == 0)
+                if mau and langka then SET.target[n] = true end
+                kenal[n] = true
+            end
+        end
+    end
+    SET.kenal = {}
+    for n in pairs(kenal) do table.insert(SET.kenal, n) end
+    simpan()
+end
 
 ----------------------------------------------------------------- render hemat
 local RunS, Lighting = game:GetService("RunService"), game:GetService("Lighting")
