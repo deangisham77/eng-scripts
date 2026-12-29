@@ -90,7 +90,7 @@ pcall(function()
 end)
 box("ImageLabel",panel,20,15,40,40,"020516").Image=logo.Image
 label(panel,72,14,160,24,"ENG STORE",18)
-label(panel,73,37,170,16,"ROLL  /  V5",10,"94A6CC")
+label(panel,73,37,170,16,"ROLL  /  V6",10,"94A6CC")
 local state=label(panel,520,19,110,30,"●  SIAP",12,"92A6D8")
 local close=button(632,16,36,36,"×")
 close.TextSize=22
@@ -257,35 +257,40 @@ end)
 local pps=game:GetService("ProximityPromptService")
 local input=game:GetService("UserInputService")
 local autoE=false
-local toggleE=button(300,17,113,32,"Auto E  OFF")
+local toggleE=button(300,17,113,32,"Semua E OFF")
 local visible,done={},{}
 local held,deadline
 local function allowed(v)
  if not v.Enabled or v.KeyboardKeyCode~=Enum.KeyCode.E then return false end
- local obj=v.ObjectText
- if obj:find("$",1,true) or obj:find("",1,true) or obj:lower():find("robux",1,true) then return false end
- local action=v.ActionText:lower():match("^%s*(.-)%s*$")
- if v.Name=="StealPrompt" or v.Name=="TrainingStealPrompt" then return action=="steal" or action=="curi" end
- return action=="pick up" or action=="pickup" or action=="collect" or action=="take" or action=="ambil" or action=="kumpulkan"
+ if v.Name=="RollPrompt" and (running or order) then return false end
+ return true
 end
 local function release()
  local v=held
  held=nil
  if v then pcall(function() v:InputHoldEnd() end) end
 end
-local showE=pps.PromptShown:Connect(function(v)
- visible[v]=true
-end)
+local showE=pps.PromptShown:Connect(function(v) visible[v]=true end)
 local hideE=pps.PromptHidden:Connect(function(v)
- visible[v]=nil done[v]=nil
+ visible[v]=nil
  if held==v then release() end
 end)
+local function syncShown()
+ local folder=pg:FindFirstChild("ProximityPrompts")
+ if not folder then return end
+ for _,bill in ipairs(folder:GetChildren()) do
+  if bill:IsA("BillboardGui") and bill.Enabled and bill.Adornee then
+   local v=bill.Adornee:FindFirstChild(bill.Name)
+   if v and v:IsA("ProximityPrompt") and v.Enabled then visible[v]=true end
+  end
+ end
+end
 toggleE.Activated:Connect(function()
  autoE=not autoE
- if not autoE then release() end
- toggleE.Text=autoE and "Auto E  ON" or "Auto E  OFF"
+ if autoE then table.clear(done) syncShown() else release() end
+ toggleE.Text=autoE and "Semua E ON" or "Semua E OFF"
  toggleE.BackgroundColor3=rgb(autoE and "26477A" or "20293E")
- status.Text=autoE and "Auto E aktif • termasuk Steal" or "Auto E mati"
+ status.Text=autoE and "Semua E aktif • bisa beli/jual" or "Auto E mati"
 end)
 gui.Destroying:Connect(function()
  autoE=false
@@ -294,7 +299,7 @@ gui.Destroying:Connect(function()
  release()
 end)
 local function distance(v,root)
- if not root or not visible[v] or not v:IsDescendantOf(workspace) or not allowed(v) then return end
+ if not root or not v:IsDescendantOf(workspace) then return end
  local p=v.Parent
  local pos
  if p:IsA("Attachment") then pos=p.WorldPosition
@@ -304,29 +309,36 @@ local function distance(v,root)
  local d=(pos-root.Position).Magnitude
  if d<=v.MaxActivationDistance then return d end
 end
+local cooldown=0
+local function stepE()
+ if not autoE or input:GetFocusedTextBox() or not pps.Enabled then release() return end
+ local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+ if held then
+  if os.clock()>=deadline or not visible[held] or not allowed(held) or not distance(held,root) then release() end
+  return
+ end
+ for v in pairs(done) do if not distance(v,root) then done[v]=nil end end
+ if os.clock()<cooldown then return end
+ local choice,best=nil,math.huge
+ for v in pairs(visible) do
+  if not v:IsDescendantOf(workspace) then visible[v]=nil continue end
+  local d=distance(v,root)
+  if d and not done[v] and allowed(v) and d<best then choice,best=v,d end
+ end
+ if choice and not done[choice] then
+  held=choice
+  done[choice]=true
+  deadline=os.clock()+choice.HoldDuration+.12
+  cooldown=deadline+.65
+  status.Text="E • "..choice.ActionText
+  choice:InputHoldBegin()
+ end
+end
 task.spawn(function()
  while gui.Parent do
   task.wait(.06)
-  if not autoE or input:GetFocusedTextBox() or not pps.Enabled then release() continue end
-  local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-  if held then
-   if os.clock()>=deadline or not distance(held,root) then release() end
-   continue
-  end
-  local choice,best=nil,math.huge
-  for v in pairs(visible) do
-   local d=distance(v,root)
-   if d and not done[v] and d<best then choice,best=v,d end
-  end
-  if choice then
-   held=choice
-   done[choice]=true
-   deadline=os.clock()+choice.HoldDuration+.1
-   if not pcall(function() choice:InputHoldBegin() end) then
-    release()
-    status.Text="Auto E gagal • gunakan E manual"
-   end
-  end
+  local ok,err=pcall(stepE)
+  if not ok then release() warn(err) status.Text="Auto E gagal • cek konsol" end
  end
 end)
 local function near(prompt,limit)
@@ -479,6 +491,7 @@ while gui.Parent do
  task.wait(.2)
 end
 end)
+
 
 
 
