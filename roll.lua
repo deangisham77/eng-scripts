@@ -90,7 +90,7 @@ pcall(function()
 end)
 box("ImageLabel",panel,20,15,40,40,"020516").Image=logo.Image
 label(panel,72,14,160,24,"ENG STORE",18)
-label(panel,73,37,170,16,"ROLL  /  V6",10,"94A6CC")
+label(panel,73,37,170,16,"ROLL  /  V7",10,"94A6CC")
 local state=label(panel,520,19,110,30,"●  SIAP",12,"92A6D8")
 local close=button(632,16,36,36,"×")
 close.TextSize=22
@@ -256,90 +256,70 @@ gui.Destroying:Connect(function()
 end)
 local pps=game:GetService("ProximityPromptService")
 local input=game:GetService("UserInputService")
-local autoE=false
-local toggleE=button(300,17,113,32,"Semua E OFF")
-local visible,done={},{}
-local held,deadline
-local function allowed(v)
- if not v.Enabled or v.KeyboardKeyCode~=Enum.KeyCode.E then return false end
- if v.Name=="RollPrompt" and (running or order) then return false end
- return true
+local tap=true
+local toggleE=button(300,17,113,32,"Tap E ON")
+toggleE.BackgroundColor3=rgb("26477A")
+local active
+local connections={}
+local function listen(signal,fn)
+ table.insert(connections,signal:Connect(fn))
 end
-local function release()
- local v=held
- held=nil
- if v then pcall(function() v:InputHoldEnd() end) end
+local function cancelTap()
+ local t=active
+ active=nil
+ if t and t.assist then pcall(function() t.prompt:InputHoldEnd() end) end
 end
-local showE=pps.PromptShown:Connect(function(v) visible[v]=true end)
-local hideE=pps.PromptHidden:Connect(function(v)
- visible[v]=nil
- if held==v then release() end
+local function valid(v)
+ return tap and gui.Parent and pps.Enabled and not input:GetFocusedTextBox()
+ and v.Enabled and v.KeyboardKeyCode==Enum.KeyCode.E and v.HoldDuration>0
+ and v:IsDescendantOf(workspace)
+end
+listen(pps.PromptButtonHoldBegan,function(v,who)
+ if who and who~=player then return end
+ if active and active.assist and active.prompt==v then return end
+ if not valid(v) or not input:IsKeyDown(Enum.KeyCode.E) then return end
+ cancelTap()
+ active={prompt=v,start=os.clock()}
 end)
-local function syncShown()
- local folder=pg:FindFirstChild("ProximityPrompts")
- if not folder then return end
- for _,bill in ipairs(folder:GetChildren()) do
-  if bill:IsA("BillboardGui") and bill.Enabled and bill.Adornee then
-   local v=bill.Adornee:FindFirstChild(bill.Name)
-   if v and v:IsA("ProximityPrompt") and v.Enabled then visible[v]=true end
-  end
+listen(pps.PromptTriggered,function(v,who)
+ if active and active.prompt==v and (not who or who==player) then
+  local t=active
+  task.defer(function() if active==t then cancelTap() end end)
+  t.finished=true
  end
-end
-toggleE.Activated:Connect(function()
- autoE=not autoE
- if autoE then table.clear(done) syncShown() else release() end
- toggleE.Text=autoE and "Semua E ON" or "Semua E OFF"
- toggleE.BackgroundColor3=rgb(autoE and "26477A" or "20293E")
- status.Text=autoE and "Semua E aktif • bisa beli/jual" or "Auto E mati"
+end)
+listen(pps.PromptHidden,function(v)
+ if active and active.prompt==v then cancelTap() end
+end)
+listen(input.InputEnded,function(key)
+ if key.KeyCode~=Enum.KeyCode.E then return end
+ local t=active
+ if not t or t.assist or t.finished then return end
+ local v=t.prompt
+ if os.clock()-t.start>=v.HoldDuration then cancelTap() return end
+ task.defer(function()
+  if active~=t or t.finished or not valid(v) or input:IsKeyDown(Enum.KeyCode.E) then return end
+  t.assist=true
+  local ok=pcall(function() v:InputHoldBegin() end)
+  if not ok then cancelTap() status.Text="Tap E gagal" return end
+  task.delay(v.HoldDuration+.15,function()
+   if active==t then cancelTap() end
+  end)
+ end)
+end)
+listen(input.WindowFocusReleased,cancelTap)
+listen(input.TextBoxFocused,cancelTap)
+listen(toggleE.Activated,function()
+ tap=not tap
+ cancelTap()
+ toggleE.Text=tap and "Tap E ON" or "Tap E OFF"
+ toggleE.BackgroundColor3=rgb(tap and "26477A" or "20293E")
+ status.Text=tap and "Tekan E sekali" or "Tahan E manual"
 end)
 gui.Destroying:Connect(function()
- autoE=false
- showE:Disconnect()
- hideE:Disconnect()
- release()
-end)
-local function distance(v,root)
- if not root or not v:IsDescendantOf(workspace) then return end
- local p=v.Parent
- local pos
- if p:IsA("Attachment") then pos=p.WorldPosition
- elseif p:IsA("BasePart") then pos=p.Position
- elseif p:IsA("Model") then pos=p:GetPivot().Position end
- if not pos then return end
- local d=(pos-root.Position).Magnitude
- if d<=v.MaxActivationDistance then return d end
-end
-local cooldown=0
-local function stepE()
- if not autoE or input:GetFocusedTextBox() or not pps.Enabled then release() return end
- local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
- if held then
-  if os.clock()>=deadline or not visible[held] or not allowed(held) or not distance(held,root) then release() end
-  return
- end
- for v in pairs(done) do if not distance(v,root) then done[v]=nil end end
- if os.clock()<cooldown then return end
- local choice,best=nil,math.huge
- for v in pairs(visible) do
-  if not v:IsDescendantOf(workspace) then visible[v]=nil continue end
-  local d=distance(v,root)
-  if d and not done[v] and allowed(v) and d<best then choice,best=v,d end
- end
- if choice and not done[choice] then
-  held=choice
-  done[choice]=true
-  deadline=os.clock()+choice.HoldDuration+.12
-  cooldown=deadline+.65
-  status.Text="E • "..choice.ActionText
-  choice:InputHoldBegin()
- end
-end
-task.spawn(function()
- while gui.Parent do
-  task.wait(.06)
-  local ok,err=pcall(stepE)
-  if not ok then release() warn(err) status.Text="Auto E gagal • cek konsol" end
- end
+ tap=false
+ for _,c in ipairs(connections) do c:Disconnect() end
+ cancelTap()
 end)
 local function near(prompt,limit)
  local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -491,6 +471,7 @@ while gui.Parent do
  task.wait(.2)
 end
 end)
+
 
 
 
