@@ -90,8 +90,8 @@ pcall(function()
 end)
 box("ImageLabel",panel,20,15,40,40,"020516").Image=logo.Image
 label(panel,72,14,160,24,"ENG STORE",18)
-label(panel,73,37,170,16,"ROLL  /  V4",10,"94A6CC")
-local state=label(panel,505,19,118,30,"●  SIAP",12,"92A6D8")
+label(panel,73,37,170,16,"ROLL  /  V5",10,"94A6CC")
+local state=label(panel,520,19,110,30,"●  SIAP",12,"92A6D8")
 local close=button(632,16,36,36,"×")
 close.TextSize=22
 close.Activated:Connect(function() panel.Visible=false logo.Visible=true end)
@@ -133,14 +133,14 @@ local running,auto,afk,forever=false,false,false,false
 local goal=math.clamp(math.floor(tonumber(profile.goal) or 100),1,9999)
 auto,afk,forever=profile.auto==true,profile.afk==true,profile.forever==true
 gui:SetAttribute("SavedProfile",true)
-local saved=label(panel,300,20,194,28,"",11,"80EBD1")
+local saved=label(panel,420,20,98,28,"",11,"80EBD1")
 local expected=profile.slots==1 and 1 or 2
 local mode=button(215,17,76,32,expected.." slot")
 local previous
 local function persist()
  local data=http:JSONEncode({slots=expected,goal=goal,selected=selected,counts=counts,forever=forever,auto=auto,afk=afk})
  if data==previous then return end
- if pcall(writefile,file,data) then previous=data saved.Text="✓  Tersimpan lokal"
+ if pcall(writefile,file,data) then previous=data saved.Text="✓ Tersimpan"
  else saved.Text="Gagal menyimpan" end
 end
 local function paint(btn,name,on)
@@ -253,6 +253,81 @@ gui.Destroying:Connect(function()
  running=false
  idleConn:Disconnect()
  sizeConn:Disconnect()
+end)
+local pps=game:GetService("ProximityPromptService")
+local input=game:GetService("UserInputService")
+local autoE=false
+local toggleE=button(300,17,113,32,"Auto E  OFF")
+local visible,done={},{}
+local held,deadline
+local function allowed(v)
+ if not v.Enabled or v.KeyboardKeyCode~=Enum.KeyCode.E then return false end
+ local obj=v.ObjectText
+ if obj:find("$",1,true) or obj:find("",1,true) or obj:lower():find("robux",1,true) then return false end
+ local action=v.ActionText:lower():match("^%s*(.-)%s*$")
+ if v.Name=="StealPrompt" or v.Name=="TrainingStealPrompt" then return action=="steal" or action=="curi" end
+ return action=="pick up" or action=="pickup" or action=="collect" or action=="take" or action=="ambil" or action=="kumpulkan"
+end
+local function release()
+ local v=held
+ held=nil
+ if v then pcall(function() v:InputHoldEnd() end) end
+end
+local showE=pps.PromptShown:Connect(function(v)
+ visible[v]=true
+end)
+local hideE=pps.PromptHidden:Connect(function(v)
+ visible[v]=nil done[v]=nil
+ if held==v then release() end
+end)
+toggleE.Activated:Connect(function()
+ autoE=not autoE
+ if not autoE then release() end
+ toggleE.Text=autoE and "Auto E  ON" or "Auto E  OFF"
+ toggleE.BackgroundColor3=rgb(autoE and "26477A" or "20293E")
+ status.Text=autoE and "Auto E aktif • termasuk Steal" or "Auto E mati"
+end)
+gui.Destroying:Connect(function()
+ autoE=false
+ showE:Disconnect()
+ hideE:Disconnect()
+ release()
+end)
+local function distance(v,root)
+ if not root or not visible[v] or not v:IsDescendantOf(workspace) or not allowed(v) then return end
+ local p=v.Parent
+ local pos
+ if p:IsA("Attachment") then pos=p.WorldPosition
+ elseif p:IsA("BasePart") then pos=p.Position
+ elseif p:IsA("Model") then pos=p:GetPivot().Position end
+ if not pos then return end
+ local d=(pos-root.Position).Magnitude
+ if d<=v.MaxActivationDistance then return d end
+end
+task.spawn(function()
+ while gui.Parent do
+  task.wait(.06)
+  if not autoE or input:GetFocusedTextBox() or not pps.Enabled then release() continue end
+  local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+  if held then
+   if os.clock()>=deadline or not distance(held,root) then release() end
+   continue
+  end
+  local choice,best=nil,math.huge
+  for v in pairs(visible) do
+   local d=distance(v,root)
+   if d and not done[v] and d<best then choice,best=v,d end
+  end
+  if choice then
+   held=choice
+   done[choice]=true
+   deadline=os.clock()+choice.HoldDuration+.1
+   if not pcall(function() choice:InputHoldBegin() end) then
+    release()
+    status.Text="Auto E gagal • gunakan E manual"
+   end
+  end
+ end
 end)
 local function near(prompt,limit)
  local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -404,6 +479,7 @@ while gui.Parent do
  task.wait(.2)
 end
 end)
+
 
 
 
