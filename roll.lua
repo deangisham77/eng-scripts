@@ -90,7 +90,7 @@ pcall(function()
 end)
 box("ImageLabel",panel,20,15,40,40,"020516").Image=logo.Image
 label(panel,72,14,160,24,"ENG STORE",18)
-label(panel,73,37,170,16,"ROLL  /  EQUIPMENT",10,"94A6CC")
+label(panel,73,37,170,16,"ROLL  /  V4",10,"94A6CC")
 local state=label(panel,505,19,118,30,"●  SIAP",12,"92A6D8")
 local close=button(632,16,36,36,"×")
 close.TextSize=22
@@ -134,9 +134,11 @@ local goal=math.clamp(math.floor(tonumber(profile.goal) or 100),1,9999)
 auto,afk,forever=profile.auto==true,profile.afk==true,profile.forever==true
 gui:SetAttribute("SavedProfile",true)
 local saved=label(panel,300,20,194,28,"",11,"80EBD1")
+local expected=profile.slots==1 and 1 or 2
+local mode=button(215,17,76,32,expected.." slot")
 local previous
 local function persist()
- local data=http:JSONEncode({goal=goal,selected=selected,counts=counts,forever=forever,auto=auto,afk=afk})
+ local data=http:JSONEncode({slots=expected,goal=goal,selected=selected,counts=counts,forever=forever,auto=auto,afk=afk})
  if data==previous then return end
  if pcall(writefile,file,data) then previous=data saved.Text="✓  Tersimpan lokal"
  else saved.Text="Gagal menyimpan" end
@@ -260,48 +262,82 @@ end
 local function result(plot)
  return workspace:FindFirstChild("ROLL_REVEAL_"..plot.Name)
 end
-local function read(model)
- local buttons={}
+local stable,stableAt,owed=nil,0,{}
+local function wanted(n)
+ return selected[n] and (not auto or forever or (counts[n] or 0)<goal)
+end
+local function scan(model)
+ local buttons,slots,seen,parts={},{},{},{}
+ local total=0
+ for anchor in pairs(purchased) do seen[anchor]=true total+=1 end
  for _,v in ipairs(model:GetDescendants()) do
-  if v.Name=="BuyPiecePrompt" and v:IsA("ProximityPrompt") and v.Enabled and v.Parent:IsA("BasePart") then table.insert(buttons,v) end
- end
- local ready,waiting,used={},{},{}
- for _,tag in ipairs(model:GetChildren()) do
-  if tag.Name=="RollTag" then
-   local anchor=tag.Adornee
-   local name=tag:FindFirstChild("Name")
-   local tier=tag:FindFirstChild("Rarity",true)
-   if not anchor or not name or not tier or name.Text=="???" then return end
-   if not purchased[anchor] then
-    local b
-    for _,button in ipairs(buttons) do
-     local d=button.Parent.Position-anchor.Position
-     if d.X*d.X+d.Z*d.Z<4 then
-      if b or used[button] then return end
-      b=button
-     end
-    end
-    if b then
-     used[b]=true
-     table.insert(ready,{name.Text,tier.Text,b,anchor})
-    else table.insert(waiting,name.Text) end
-   end
+  if v.Name=="BuyPiecePrompt" and v:IsA("ProximityPrompt") and v.Enabled then
+   if not v.Parent:IsA("BasePart") then return end
+   buttons[v]=true
   end
  end
- if #waiting>0 or (#ready==0 and consumed~=model) then return end
- for _,slot in ipairs(ready) do
-  local n=slot[1]
-  if tiers[n]~=slot[2] then return end
-  if selected[n] and (not auto or forever or (counts[n] or 0)<goal) then return table.unpack(slot) end
+ for _,tag in ipairs(model:GetChildren()) do
+  if tag.Name~="RollTag" then continue end
+  local a=tag.Adornee
+  if not a or not a:IsA("BasePart") then return end
+  if purchased[a] then continue end
+  local name=tag:FindFirstChild("Name")
+  local tier=tag:FindFirstChild("Rarity",true)
+  if seen[a] or not name or not tier or not tiers[name.Text] or tiers[name.Text]~=tier.Text then return end
+  local n=name.Text
+  if owed[a] and owed[a]~=n then return end
+  if wanted(n) then owed[a]=n end
+  local b
+  for button in pairs(buttons) do
+   local d=button.Parent.Position-a.Position
+   if d.X*d.X+d.Z*d.Z<4 then
+    if b then return end
+    b=button
+   end
+  end
+  if not b then return end
+  buttons[b]=nil
+  seen[a]=true
+  total+=1
+  table.insert(parts,n.."@"..tostring(a.Position)..b.ObjectText)
+  table.insert(slots,{n,tier.Text,b,a})
  end
+ if next(buttons) or total<expected then return end
+ for a,n in pairs(owed) do
+  if wanted(n) and not seen[a] then return end
+ end
+ table.sort(parts)
+ return slots,table.concat(parts,"|")
+end
+local function read(model,now)
+ local slots,key=scan(model)
+ if not slots then stable=nil return end
+ if key~=stable then stable=key stableAt=now return end
+ if now-stableAt<.65 then return end
+ local names={}
+ for _,slot in ipairs(slots) do
+  table.insert(names,slot[1])
+  if wanted(slot[1]) then return table.unpack(slot) end
+ end
+ status.Text=table.concat(names," + ")
  return false
 end
 local pending,started,last,observed,since=false,0,-100,nil,0
+mode.Activated:Connect(function()
+ if running or order then status.Text="Hentikan roll dulu" return end
+ expected=3-expected
+ mode.Text=expected.." slot"
+ stable=nil
+ persist()
+end)
 roll.Activated:Connect(function()
  if running then stop("Roll dihentikan") return end
  if not next(selected) then stop("Pilih minimal satu target") return end
  if order then status.Text="Menunggu konfirmasi" return end
  if auto and refresh() then stop("Target sudah tercapai") return end
+ table.clear(owed)
+ stable=nil
+ since=os.clock()
  running=true
  refresh()
  status.Text="Memeriksa plot…"
@@ -319,12 +355,18 @@ local function tickRoll()
   if now-started>12 then pending=false stop("Hasil belum terkonfirmasi • cek plot") return end
   if not model or model==pending then return end
  end
- if model~=observed then observed=model table.clear(purchased) since=now return end
+ if model~=observed then
+  for a,n in pairs(owed) do
+   if not purchased[a] and wanted(n) then stop("Target hilang • "..n) return end
+  end
+  observed=model table.clear(purchased) table.clear(owed) stable=nil since=now return
+ end
  if now-since<.45 then return end
  if model then
-  local n,t,b,anchor=read(model)
+  local n,t,b,anchor=read(model,now)
   if n==nil then
-   if now-since>8 then stop("Label hasil belum siap") end
+   status.Text="Memeriksa "..expected.." slot…"
+   if now-since>14 then stop("Hasil belum lengkap. Cek jumlah slot.") end
    return
   end
   pending=false
@@ -333,6 +375,8 @@ local function tickRoll()
    if auto then
     if not near(b,cfg.BUY_DISTANCE) then stop("Dekati target • "..n) return end
     if result(plot)==model and b.ActionText=="Buy" and b.ObjectText:sub(1,1)=="$" then
+     since=now
+     stable=nil
      order={name=n,before=stock(n),time=now,model=model,anchor=anchor}
      fireproximityprompt(b)
      status.Text="Menunggu • "..n
@@ -344,6 +388,7 @@ local function tickRoll()
  if now-last<cfg.MIN_ROLL_GAP+.5 then return end
  if prompt and not prompt.Enabled and now-last<12 then return end
  if not near(prompt,cfg.ROLL_DISTANCE) then stop("Dekati tombol Roll di plot sendiri") return end
+ if result(plot)~=model then return end
  pending=model or true
  started=now
  last=now
@@ -359,6 +404,7 @@ while gui.Parent do
  task.wait(.2)
 end
 end)
+
 
 
 
